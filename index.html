@@ -1,0 +1,1289 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ChessLens — Análise de Partidas & Puzzles do Chess.com</title>
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- chess.js para reproduzir PGNs reais e extrair puzzles das partidas -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/chess.js/0.10.3/chess.min.js"></script>
+  <!-- Fonte Inter -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&display=swap" rel="stylesheet" />
+
+  <style>
+    html, body {
+      background-color: #000000;
+      color: #f4f4f5;
+      font-family: 'Inter', system-ui, -apple-system, sans-serif;
+    }
+
+    .bg-card { background-color: #09090b; }
+    .border-subtle { border-color: #27272a; }
+
+    /* Tabuleiro de xadrez responsivo */
+    .board-grid {
+      display: grid;
+      grid-template-columns: repeat(8, 1fr);
+      aspect-ratio: 1 / 1;
+    }
+    .sq-light { background-color: #d4d4d8; }
+    .sq-dark { background-color: #3f3f46; }
+    .sq-selected { background-color: #10b981 !important; }
+    .sq-last { background-color: rgba(245, 158, 11, 0.48) !important; }
+    .sq-hint { box-shadow: inset 0 0 0 4px #10b981; }
+    .sq-wrong { background-color: rgba(239, 68, 68, 0.65) !important; }
+    .sq-correct { background-color: rgba(16, 185, 129, 0.42) !important; box-shadow: inset 0 0 0 3px #34d399; }
+
+    .chess-piece {
+      font-size: clamp(1.7rem, 4.5vw, 3rem);
+      line-height: 1;
+      user-select: none;
+      transition: transform 0.14s ease, filter 0.14s ease;
+    }
+    .board-grid .relative:hover .chess-piece {
+      transform: scale(1.08);
+    }
+    .piece-white {
+      color: #ffffff;
+      text-shadow: 0 2px 4px rgba(0,0,0,0.8);
+    }
+    .piece-black {
+      color: #09090b;
+      text-shadow: 0 1px 1px rgba(255,255,255,0.45);
+    }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col bg-black text-zinc-100 antialiased">
+
+  <!-- ==================== CABEÇALHO ==================== -->
+  <header class="sticky top-0 z-30 bg-black border-b border-subtle">
+    <div class="max-w-6xl mx-auto px-4 h-16 flex items-center justify-between gap-3">
+      <div class="flex items-center gap-3 cursor-pointer" onclick="switchTab('config')">
+        <div class="w-9 h-9 rounded-lg bg-emerald-500 flex items-center justify-center text-slate-950 font-black text-xl">♞</div>
+        <div>
+          <h1 class="text-base font-bold text-white leading-tight">ChessLens</h1>
+          <p class="text-[11px] text-zinc-400">Análise &amp; Puzzles</p>
+        </div>
+      </div>
+
+      <nav class="flex items-center gap-1 sm:gap-2">
+        <button id="nav-config" onclick="switchTab('config')" class="px-3 py-1.5 rounded-lg text-xs font-semibold bg-emerald-500/20 text-emerald-400 border border-emerald-500/30">Buscar</button>
+        <button id="nav-dashboard" onclick="switchTab('dashboard')" class="px-3 py-1.5 rounded-lg text-xs font-semibold text-zinc-300 hover:bg-zinc-900">Relatório</button>
+        <button id="nav-routine" onclick="switchTab('routine')" class="px-3 py-1.5 rounded-lg text-xs font-semibold text-zinc-300 hover:bg-zinc-900">Rotina</button>
+        <button id="nav-puzzles" onclick="switchTab('puzzles')" class="px-3 py-1.5 rounded-lg text-xs font-semibold text-zinc-300 hover:bg-zinc-900 flex items-center gap-1.5">
+          Puzzles <span id="navPuzzleBadge" class="px-1.5 py-0.5 text-[10px] rounded-full bg-zinc-800 text-zinc-300">0</span>
+        </button>
+      </nav>
+
+      <div class="hidden sm:flex items-center gap-2 text-xs text-zinc-400">
+        <span id="headerUsername" class="font-semibold text-zinc-200">Sem conta</span>
+        <span id="headerRating" class="text-emerald-400 font-mono"></span>
+      </div>
+    </div>
+  </header>
+
+  <main class="flex-1 max-w-6xl w-full mx-auto px-4 py-6 sm:py-8">
+
+    <!-- ==================== ABA 1: BUSCA / CONFIGURAÇÃO ==================== -->
+    <section id="tab-config" class="space-y-6">
+      <div class="text-center max-w-2xl mx-auto space-y-2 py-2">
+        <h2 class="text-2xl sm:text-4xl font-extrabold text-white tracking-tight">
+          Análise de Partidas do Chess.com
+        </h2>
+        <p class="text-sm text-zinc-400">
+          Digite seu nick do Chess.com, escolha até <strong class="text-zinc-200">100 partidas</strong> e o modo de jogo para gerar relatórios de erros, rotina de estudos e <strong class="text-emerald-400">puzzles reais das suas partidas</strong>.
+        </p>
+      </div>
+
+      <div class="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+        <div class="lg:col-span-7 bg-card border border-subtle rounded-2xl p-6 space-y-5">
+          <div class="space-y-4">
+            <div>
+              <label for="usernameInput" class="block text-xs font-semibold text-zinc-300 mb-1.5 uppercase tracking-wider">Nick do Chess.com</label>
+              <input id="usernameInput" type="text" placeholder="Ex.: MagnusCarlsen ou seu nick" class="w-full px-4 py-3 rounded-xl bg-black border border-subtle text-white placeholder-zinc-500 focus:outline-none focus:border-emerald-500 text-sm" />
+            </div>
+
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div>
+                <label for="gameCountSelect" class="block text-xs font-semibold text-zinc-300 mb-1.5 uppercase tracking-wider">Número de Partidas</label>
+                <select id="gameCountSelect" class="w-full px-4 py-3 rounded-xl bg-black border border-subtle text-white focus:outline-none focus:border-emerald-500 text-sm">
+                  <option value="5">5 partidas</option>
+                  <option value="10" selected>10 partidas</option>
+                  <option value="20">20 partidas</option>
+                  <option value="30">30 partidas</option>
+                  <option value="50">50 partidas</option>
+                  <option value="75">75 partidas</option>
+                  <option value="100">100 partidas</option>
+                </select>
+              </div>
+
+              <div>
+                <label for="timeControlSelect" class="block text-xs font-semibold text-zinc-300 mb-1.5 uppercase tracking-wider">Modo de Jogo</label>
+                <select id="timeControlSelect" class="w-full px-4 py-3 rounded-xl bg-black border border-subtle text-white focus:outline-none focus:border-emerald-500 text-sm">
+                  <option value="all" selected>Todos os Modos</option>
+                  <option value="rapid">Rápidas (Rapid)</option>
+                  <option value="blitz">Blitz</option>
+                  <option value="bullet">Bullet</option>
+                  <option value="daily">Diárias (Daily)</option>
+                </select>
+              </div>
+            </div>
+
+            <div>
+              <label for="studyHoursInput" class="block text-xs font-semibold text-zinc-300 mb-1.5 uppercase tracking-wider">Tempo Diário na Rotina (Horas)</label>
+              <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <input id="studyHoursInput" type="number" min="0.5" max="12" step="0.5" value="4" class="sm:col-span-2 w-full px-4 py-3 rounded-xl bg-black border border-subtle text-white focus:outline-none focus:border-emerald-500 text-sm font-mono" />
+                <select id="studyPresetSelect" onchange="document.getElementById('studyHoursInput').value = this.value" class="w-full px-3 py-3 rounded-xl bg-black border border-subtle text-zinc-200 focus:outline-none focus:border-emerald-500 text-xs">
+                  <option value="1">1h / dia</option>
+                  <option value="2">2h / dia</option>
+                  <option value="4" selected>4h / dia (Padrão)</option>
+                  <option value="6">6h / dia</option>
+                </select>
+              </div>
+            </div>
+          </div>
+
+          <div class="flex flex-col sm:flex-row gap-3 pt-1">
+            <button id="btnAnalyze" type="button" onclick="window.runAnalysis && window.runAnalysis()" class="flex-1 py-3 px-5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-sm transition cursor-pointer">
+              Analisar Partidas
+            </button>
+            <button id="btnDemo" type="button" onclick="window.loadDemoAccount && window.loadDemoAccount()" class="py-3 px-5 rounded-xl bg-zinc-900 hover:bg-zinc-800 border border-subtle text-zinc-200 font-semibold text-sm transition cursor-pointer">
+              Carregar Exemplo
+            </button>
+          </div>
+
+          <div id="loadingBox" class="hidden space-y-2 pt-2">
+            <div class="flex items-center justify-between text-xs text-zinc-400">
+              <span id="loadingStatus">Preparando análise...</span>
+              <span id="loadingPercent" class="font-mono text-emerald-400">0%</span>
+            </div>
+            <div class="w-full h-2 bg-zinc-900 rounded-full overflow-hidden border border-subtle">
+              <div id="loadingBar" class="h-full bg-emerald-500 transition-all duration-200" style="width: 0%"></div>
+            </div>
+          </div>
+
+          <div id="configNotice" class="hidden rounded-xl border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-xs text-amber-200"></div>
+        </div>
+
+        <div class="lg:col-span-5 bg-card border border-subtle rounded-2xl p-6 space-y-4">
+          <h3 class="text-base font-bold text-white flex items-center gap-2">
+            <span class="w-2 h-2 rounded-full bg-emerald-400"></span>
+            Como funciona a análise
+          </h3>
+          <ul class="space-y-3 text-xs text-zinc-400 leading-relaxed">
+            <li class="flex gap-2.5">
+              <span class="text-emerald-400 font-bold">1.</span>
+              <span>Busca suas partidas diretamente na <strong class="text-zinc-200">API pública do Chess.com</strong> (até 100 jogos por análise).</span>
+            </li>
+            <li class="flex gap-2.5">
+              <span class="text-emerald-400 font-bold">2.</span>
+              <span>Reproduz cada PGN lance a lance com <strong class="text-zinc-200">chess.js</strong> para avaliar material, peças penduradas, erros de abertura e finais.</span>
+            </li>
+            <li class="flex gap-2.5">
+              <span class="text-emerald-400 font-bold">3.</span>
+              <span>Extrai <strong class="text-zinc-200">puzzles reais</strong> das posições exatas onde você cometeu um erro ou blunder, mostrando o melhor lance alternativo.</span>
+            </li>
+            <li class="flex gap-2.5">
+              <span class="text-emerald-400 font-bold">4.</span>
+              <span>Monta uma <strong class="text-zinc-200">rotina de 7 dias</strong> personalizada com base nos seus erros mais frequentes, salva no seu navegador.</span>
+            </li>
+          </ul>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== ABA 2: RELATÓRIO / DASHBOARD ==================== -->
+    <section id="tab-dashboard" class="hidden space-y-6">
+      <!-- KPIs -->
+      <div class="grid grid-cols-2 lg:grid-cols-4 gap-4">
+        <div class="bg-card border border-subtle rounded-2xl p-4">
+          <p class="text-[11px] uppercase tracking-wider text-zinc-400 font-semibold">Conta / Rating</p>
+          <p id="kpiAccount" class="text-lg font-extrabold text-white mt-1 truncate">—</p>
+          <p id="kpiMode" class="text-xs text-emerald-400 font-mono mt-0.5">—</p>
+        </div>
+        <div class="bg-card border border-subtle rounded-2xl p-4">
+          <p class="text-[11px] uppercase tracking-wider text-zinc-400 font-semibold">Partidas Analisadas</p>
+          <p id="kpiGames" class="text-2xl font-extrabold text-white mt-1">0</p>
+          <p id="kpiRecord" class="text-xs text-zinc-400 mt-0.5">0V / 0D / 0E</p>
+        </div>
+        <div class="bg-card border border-subtle rounded-2xl p-4">
+          <p class="text-[11px] uppercase tracking-wider text-zinc-400 font-semibold">Erros / Blunders</p>
+          <p id="kpiBlunders" class="text-2xl font-extrabold text-rose-400 mt-1">0</p>
+          <p id="kpiCriticalPhase" class="text-xs text-zinc-400 mt-0.5">Fase crítica: —</p>
+        </div>
+        <div class="bg-card border border-subtle rounded-2xl p-4">
+          <p class="text-[11px] uppercase tracking-wider text-zinc-400 font-semibold">Puzzles Extraídos</p>
+          <p id="kpiPuzzles" class="text-2xl font-extrabold text-emerald-400 mt-1">0</p>
+          <button onclick="switchTab('puzzles')" class="text-xs text-emerald-300 hover:underline mt-0.5">Resolver agora →</button>
+        </div>
+      </div>
+
+      <!-- Distribuição de Erros -->
+      <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+        <div class="bg-card border border-subtle rounded-2xl p-5 space-y-4">
+          <h3 class="text-sm font-bold text-white uppercase tracking-wider">Erros por Fase da Partida</h3>
+          <div id="phaseBars" class="space-y-3"></div>
+        </div>
+        <div class="bg-card border border-subtle rounded-2xl p-5 space-y-4">
+          <h3 class="text-sm font-bold text-white uppercase tracking-wider">Principais Padrões de Erro</h3>
+          <div id="topReasons" class="space-y-2.5 text-xs"></div>
+        </div>
+      </div>
+
+      <!-- Lista de Partidas -->
+      <div class="bg-card border border-subtle rounded-2xl p-5 space-y-4">
+        <div class="flex items-center justify-between gap-2 flex-wrap">
+          <h3 class="text-sm font-bold text-white uppercase tracking-wider">Partidas Analisadas</h3>
+          <span class="text-xs text-zinc-400">Clique em uma partida para treinar o puzzle do erro</span>
+        </div>
+        <div id="gamesList" class="space-y-2.5 max-h-[420px] overflow-y-auto pr-1"></div>
+      </div>
+    </section>
+
+    <!-- ==================== ABA 3: ROTINA DE ESTUDOS ==================== -->
+    <section id="tab-routine" class="hidden space-y-6">
+      <div class="bg-card border border-subtle rounded-2xl p-5 sm:p-6">
+        <div class="flex items-center justify-between gap-2 flex-wrap mb-4">
+          <div>
+            <h2 class="text-lg font-bold text-white">Rotina de Estudos Personalizada (7 Dias)</h2>
+            <p id="routineSubtitle" class="text-xs text-zinc-400">Distribuída automaticamente pelo tempo diário escolhido (padrão 4h) entre tópicos de xadrez. Seu progresso fica salvo.</p>
+          </div>
+          <button onclick="resetRoutineProgress()" class="text-xs px-3 py-1.5 rounded-lg bg-zinc-900 border border-subtle text-zinc-300 hover:bg-zinc-800">Zerar progresso</button>
+        </div>
+        <div id="routineList" class="space-y-3"></div>
+      </div>
+    </section>
+
+    <!-- ==================== ABA 4: PUZZLES DAS PARTIDAS ==================== -->
+    <section id="tab-puzzles" class="hidden space-y-6">
+      <div class="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+        <div class="lg:col-span-6 flex flex-col items-center space-y-3">
+          <div id="chessboard" class="board-grid w-full max-w-[460px] rounded-2xl overflow-hidden border border-zinc-700/80 shadow-[0_18px_45px_rgba(0,0,0,0.75)] ring-1 ring-white/5"></div>
+          <div class="flex items-center justify-between w-full max-w-[460px] text-xs text-zinc-400">
+            <span id="puzzleTurnLabel">Vez de jogar: —</span>
+            <span id="puzzleStreakLabel" class="font-mono text-emerald-400">Sequência: 0</span>
+          </div>
+        </div>
+
+        <div class="lg:col-span-6 bg-card border border-subtle rounded-2xl p-5 sm:p-6 space-y-4">
+          <div class="flex items-center justify-between gap-2 flex-wrap">
+            <div class="flex items-center gap-2 flex-wrap">
+              <span id="puzzleIndexBadge" class="text-xs font-mono px-2.5 py-1 rounded bg-zinc-900 border border-subtle text-zinc-200">Puzzle 0 / 0</span>
+              <span id="puzzleThemeBadge" class="text-xs px-2.5 py-1 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">—</span>
+              <span id="puzzleOriginBadge" class="text-[11px] font-mono px-2 py-0.5 rounded bg-zinc-800 text-zinc-400">Sem partida</span>
+            </div>
+            <a id="puzzleGameLink" href="#" target="_blank" rel="noopener" class="hidden text-xs text-emerald-400 hover:underline">Ver partida ↗</a>
+          </div>
+
+          <div>
+            <h3 id="puzzleTitle" class="text-lg font-bold text-white">Nenhum puzzle carregado</h3>
+            <p id="puzzleMeta" class="text-xs text-zinc-400 mt-0.5">—</p>
+          </div>
+
+          <div class="grid grid-cols-2 gap-3 text-xs">
+            <div class="rounded-xl bg-black border border-subtle p-3">
+              <p class="text-zinc-500 uppercase tracking-wider text-[10px]">Seu erro</p>
+              <p id="puzzleBlunderMove" class="text-rose-400 font-mono font-bold text-sm mt-0.5">—</p>
+            </div>
+            <div class="rounded-xl bg-black border border-subtle p-3">
+              <p class="text-zinc-500 uppercase tracking-wider text-[10px]">Perda estimada</p>
+              <p id="puzzleEvalDrop" class="text-amber-400 font-mono font-bold text-sm mt-0.5">—</p>
+            </div>
+          </div>
+
+          <div id="puzzleFeedbackBanner" class="hidden rounded-xl border px-3.5 py-2.5 text-xs font-medium flex items-center justify-between gap-2">
+            <span id="puzzleFeedbackText"></span>
+            <span id="puzzleFeedbackTag" class="font-mono text-[11px] uppercase"></span>
+          </div>
+
+          <p id="puzzleContext" class="text-xs text-zinc-300 leading-relaxed bg-black border border-subtle rounded-xl p-3.5">
+            Analise uma conta para extrair puzzles reais das suas partidas.
+          </p>
+
+          <label class="flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-xl bg-black border border-subtle cursor-pointer select-none text-xs text-zinc-300 hover:border-zinc-700 transition">
+            <span>Mostrar lance correto automaticamente após errar</span>
+            <input id="showCorrectMoveToggle" type="checkbox" class="accent-emerald-500 w-4 h-4 cursor-pointer" onchange="onToggleShowCorrectMove(this.checked)" />
+          </label>
+
+          <div class="flex flex-wrap gap-2">
+            <button type="button" onclick="prevPuzzle()" class="px-3.5 py-2 rounded-xl bg-zinc-900 hover:bg-zinc-800 border border-subtle text-xs font-semibold text-zinc-200 cursor-pointer">← Anterior</button>
+            <button type="button" onclick="nextPuzzle()" class="px-3.5 py-2 rounded-xl bg-zinc-900 hover:bg-zinc-800 border border-subtle text-xs font-semibold text-zinc-200 cursor-pointer">Próximo →</button>
+            <button type="button" onclick="showPuzzleHint()" class="px-3.5 py-2 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/30 text-xs font-semibold text-amber-300 cursor-pointer">Dica</button>
+            <button type="button" onclick="revealPuzzleSolution()" class="px-3.5 py-2 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/30 text-xs font-semibold text-emerald-300 cursor-pointer">Solução</button>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <script>
+    // Garante que switchTab exista imediatamente mesmo se algum erro ocorrer abaixo
+    (function bootstrapGlobals() {
+      const fallbackSwitchTab = function (tab) {
+        ['config', 'dashboard', 'routine', 'puzzles'].forEach((t) => {
+          const sec = document.getElementById(`tab-${t}`);
+          const nav = document.getElementById(`nav-${t}`);
+          if (sec) sec.classList.toggle('hidden', t !== tab);
+          if (nav) {
+            nav.className = t === tab
+              ? 'px-3 py-1.5 rounded-lg text-xs font-semibold bg-emerald-500/20 text-emerald-400 border border-emerald-500/30 flex items-center gap-1.5'
+              : 'px-3 py-1.5 rounded-lg text-xs font-semibold text-zinc-300 hover:bg-zinc-900 flex items-center gap-1.5';
+          }
+        });
+        if (tab === 'puzzles' && typeof window.renderPuzzle === 'function') {
+          window.renderPuzzle();
+        }
+      };
+      if (typeof window.switchTab !== 'function') {
+        window.switchTab = fallbackSwitchTab;
+      }
+    })();
+
+    // =========================================================================
+    // MOTOR DE ANÁLISE (CHESS.COM API + CHESS.JS)
+    // =========================================================================
+    const UNICODE_PIECES = {
+      K: '♔', Q: '♕', R: '♖', B: '♗', N: '♘', P: '♙',
+      k: '♚', q: '♛', r: '♜', b: '♝', n: '♞', p: '♟'
+    };
+
+    const PIECE_VALUES = { p: 100, n: 320, b: 330, r: 500, q: 900, k: 0 };
+
+    const appState = {
+      username: '',
+      rating: null,
+      studyHours: 4,
+      games: [],
+      puzzles: [],
+      routine: [],
+      summary: null,
+      currentPuzzleIndex: 0,
+      puzzleChess: null,
+      boardState: [],
+      flipBoard: false,
+      selectedSquare: null,
+      legalTargets: [],
+      hintSquare: null,
+      wrongSquare: null,
+      lastMove: null,
+      puzzleLocked: false,
+      streak: 0,
+      showCorrectMoveOnError: false,
+      correctHighlightMove: null
+    };
+
+    function modeLabel(mode) {
+      const map = {
+        all: 'Todos os Modos',
+        rapid: 'Rápidas (Rapid)',
+        blitz: 'Blitz',
+        bullet: 'Bullet',
+        daily: 'Diárias (Daily)'
+      };
+      return map[mode] || 'Todos os Modos';
+    }
+
+    function evaluateBoardMaterial(chessInstance) {
+      const board = chessInstance.board();
+      let score = 0;
+      for (const row of board) {
+        for (const piece of row) {
+          if (!piece) continue;
+          const val = PIECE_VALUES[piece.type] || 0;
+          score += piece.color === 'w' ? val : -val;
+        }
+      }
+      return score;
+    }
+
+    function evaluatePositionWithReplies(chessInstance, perspectiveColor) {
+      const baseScore = evaluateBoardMaterial(chessInstance);
+      const perspectiveBase = perspectiveColor === 'w' ? baseScore : -baseScore;
+
+      if (chessInstance.in_checkmate()) {
+        return chessInstance.turn() === perspectiveColor ? -99999 : 99999;
+      }
+      if (chessInstance.in_draw() || chessInstance.in_stalemate() || chessInstance.in_threefold_repetition()) {
+        return 0;
+      }
+
+      // Simula a melhor resposta imediata do oponente (especialmente recapturas em casas de captura)
+      const replies = chessInstance.moves({ verbose: true });
+      if (!replies.length) return perspectiveBase;
+
+      let worstForPerspective = perspectiveBase;
+      const candidateReplies = replies
+        .filter(m => m.captured || m.san.includes('+') || m.san.includes('#'))
+        .slice(0, 18);
+
+      for (const rep of candidateReplies) {
+        const test = new Chess(chessInstance.fen());
+        const applied = test.move(rep);
+        if (!applied) continue;
+
+        let replyScore;
+        if (test.in_checkmate()) {
+          replyScore = test.turn() === perspectiveColor ? 99999 : -99999;
+        } else {
+          const mat = evaluateBoardMaterial(test);
+          const pMat = perspectiveColor === 'w' ? mat : -mat;
+          // Se o oponente recaptura uma peça maior/igual sem ser xeque, aplica leve penalidade de segurança
+          const recapturePenalty = applied.captured && !applied.san.includes('+')
+            ? (PIECE_VALUES[applied.captured] || 0) * 0.15
+            : 0;
+          replyScore = pMat - recapturePenalty;
+        }
+
+        if (replyScore < worstForPerspective) {
+          worstForPerspective = replyScore;
+        }
+      }
+
+      return worstForPerspective;
+    }
+
+    function classifyPhase(moveNumber) {
+      if (moveNumber <= 12) return 'Abertura';
+      if (moveNumber <= 28) return 'Meio-jogo';
+      return 'Final';
+    }
+
+    function getDemoGames(username) {
+      const samplePgns = [
+        {
+          url: 'https://www.chess.com/games',
+          end_time: Math.floor(Date.now() / 1000) - 86400,
+          time_class: 'rapid',
+          white: { username, rating: 1420, result: 'win' },
+          black: { username: 'tatico_br', rating: 1435, result: 'resigned' },
+          pgn: `[Event "Live Chess"]\n[White "${username}"]\n[Black "tatico_br"]\n\n1. e4 e5 2. Nf3 Nc6 3. Bc4 Nf6 4. Ng5 d5 5. exd5 Nxd5 6. Nxf7 Kxf7 7. Qf3+ Ke6 8. Nc3 Nb4 9. Qe4 c6 10. a3 Na6 11. d4 Nc7 12. O-O Bd6 13. f4 Rf8 14. fxe5 Rxf1+ 15. Kxf1 Qf8+ 16. Kg1 Be7 17. Qg4+ Qf5 18. Qxg7 Bd7 19. Bd3 Qh5 20. Ne4 Rf8 21. Ng3 Qh4 22. Bg5 Qxd4+ 23. Kh1 Bxg5 24. Qxg5 1-0`
+        },
+        {
+          url: 'https://www.chess.com/games',
+          end_time: Math.floor(Date.now() / 1000) - 172800,
+          time_class: 'blitz',
+          white: { username: 'xadrez_sp', rating: 1450, result: 'win' },
+          black: { username, rating: 1410, result: 'checkmated' },
+          pgn: `[Event "Live Chess"]\n[White "xadrez_sp"]\n[Black "${username}"]\n\n1. e4 c5 2. Nf3 d6 3. d4 cxd4 4. Nxd4 Nf6 5. Nc3 a6 6. Bg5 e6 7. f4 Be7 8. Qf3 Qc7 9. O-O-O Nbd7 10. g4 b5 11. Bxf6 Nxf6 12. g5 Nd7 13. f5 Ne5 14. Qh5 O-O 15. f6 gxf6 16. gxf6 Bxf6 17. Rg1+ Kh8 18. Qh6 Qe7 19. Rg3 Bd7 20. Rh3 Bg5+ 21. Qxg5 Qxg5+ 22. Kb1 1-0`
+        }
+      ];
+      return samplePgns;
+    }
+
+    async function fetchChessComGames(username, limit, mode) {
+      showConfigNotice('');
+      setLoading(true, 10, 'Consultando arquivos mensais no Chess.com...');
+
+      const archivesRes = await fetch(`https://api.chess.com/pub/player/${encodeURIComponent(username)}/games/archives`);
+      if (!archivesRes.ok) {
+        throw new Error('Conta não encontrada ou API do Chess.com indisponível.');
+      }
+      const archivesData = await archivesRes.json();
+      const archives = (archivesData.archives || []).slice().reverse();
+
+      const collected = [];
+      for (let i = 0; i < archives.length && collected.length < limit; i++) {
+        const pct = Math.min(85, 15 + Math.round(((i + 1) / Math.min(archives.length, 6)) * 70));
+        setLoading(true, pct, `Baixando arquivo ${i + 1} de ${archives.length}...`);
+
+        try {
+          const res = await fetch(archives[i]);
+          if (!res.ok) continue;
+          const data = await res.json();
+          const games = (data.games || []).slice().reverse();
+          for (const g of games) {
+            if (!g.pgn) continue;
+            if (mode !== 'all' && g.time_class !== mode) continue;
+            collected.push(g);
+            if (collected.length >= limit) break;
+          }
+        } catch (_) {
+          // Ignora arquivo com falha transitória
+        }
+      }
+
+      return collected;
+    }
+
+    function analyzeGamesList(rawGames, username, mode) {
+      const games = [];
+      const puzzles = [];
+      const phaseErrors = { Abertura: 0, 'Meio-jogo': 0, Final: 0 };
+      const reasonCounts = {};
+      let wins = 0;
+      let losses = 0;
+      let draws = 0;
+      let totalBlunders = 0;
+      let detectedRating = null;
+
+      for (const g of rawGames) {
+        const isWhite = (g.white?.username || '').toLowerCase() === username;
+        const playerSide = isWhite ? 'w' : 'b';
+        const playerInfo = isWhite ? g.white : g.black;
+        const oppInfo = isWhite ? g.black : g.white;
+
+        if (playerInfo?.rating && !detectedRating) {
+          detectedRating = playerInfo.rating;
+        }
+
+        const res = playerInfo?.result || '';
+        if (res === 'win') wins++;
+        else if (['checkmated', 'resigned', 'timeout', 'abandoned', 'lose'].includes(res)) losses++;
+        else draws++;
+
+        const chess = new Chess();
+        const loaded = chess.load_pgn(g.pgn, { sloppy: true });
+        const history = loaded ? chess.history({ verbose: true }) : [];
+
+        const replay = new Chess();
+        let gameBlunders = 0;
+        let gamePuzzleIdx = -1;
+        let mainReason = 'Sem erros graves detectados';
+
+        for (let i = 0; i < history.length; i++) {
+          const move = history[i];
+          const fenBefore = replay.fen();
+          const turnBefore = replay.turn();
+          const legalMoves = replay.moves({ verbose: true });
+
+          const scoreBefore = evaluateBoardMaterial(replay);
+          const bestPlayerScoreBefore = turnBefore === 'w' ? scoreBefore : -scoreBefore;
+
+          // Encontra melhor lance alternativo considerando recapturas e respostas do oponente
+          let bestAltMove = move;
+          let bestAltScore = -Infinity;
+          const orderedMoves = legalMoves
+            .slice()
+            .sort((a, b) => ((b.captured ? 1 : 0) + (b.san.includes('+') ? 1 : 0)) - ((a.captured ? 1 : 0) + (a.san.includes('+') ? 1 : 0)))
+            .slice(0, 32);
+
+          for (const cand of orderedMoves) {
+            const test = new Chess(fenBefore);
+            const applied = test.move(cand);
+            if (!applied) continue;
+            const pScore = evaluatePositionWithReplies(test, turnBefore);
+            if (pScore > bestAltScore) {
+              bestAltScore = pScore;
+              bestAltMove = applied;
+            }
+          }
+
+          const appliedPlayed = replay.move(move);
+          if (!appliedPlayed) break;
+
+          if (turnBefore === playerSide) {
+            const playerScoreAfter = evaluatePositionWithReplies(replay, turnBefore);
+            const drop = Math.max(0, (bestAltScore === -Infinity ? bestPlayerScoreBefore : bestAltScore) - playerScoreAfter);
+
+            if (drop >= 240 && bestAltMove && (bestAltMove.from !== appliedPlayed.from || bestAltMove.to !== appliedPlayed.to)) {
+              const moveNum = Math.floor(i / 2) + 1;
+              const phase = classifyPhase(moveNum);
+              const reason = appliedPlayed.captured
+                ? 'Troca desfavorável / perda de peça'
+                : phase === 'Abertura'
+                  ? 'Imprecisão na abertura'
+                  : phase === 'Final'
+                    ? 'Erro de cálculo no final'
+                    : 'Peça pendurada / tática perdida';
+
+              gameBlunders++;
+              totalBlunders++;
+              phaseErrors[phase] = (phaseErrors[phase] || 0) + 1;
+              reasonCounts[reason] = (reasonCounts[reason] || 0) + 1;
+              mainReason = reason;
+
+              if (puzzles.length < 60 && gamePuzzleIdx === -1) {
+                const dateStr = g.end_time
+                  ? new Date(g.end_time * 1000).toLocaleDateString('pt-BR')
+                  : 'Demo';
+                gamePuzzleIdx = puzzles.length;
+                puzzles.push({
+                  fen: fenBefore,
+                  turn: turnBefore,
+                  phase,
+                  title: `${reason} — Lance ${moveNum}`,
+                  opponent: oppInfo?.username || 'Oponente',
+                  date: dateStr,
+                  moveIndexInGame: moveNum,
+                  blunderSan: appliedPlayed.san,
+                  correctFrom: bestAltMove.from,
+                  correctTo: bestAltMove.to,
+                  correctSan: bestAltMove.san,
+                  bestScore: bestAltScore,
+                  evalDropText: `${(drop / 100).toFixed(1)} peões`,
+                  explanation: `Em vez de ${appliedPlayed.san}, ${bestAltMove.san} mantinha melhor estabilidade material.`,
+                  url: g.url || '',
+                  verifiedFromGame: true
+                });
+              }
+            }
+          }
+        }
+
+        const dateStr = g.end_time
+          ? new Date(g.end_time * 1000).toLocaleDateString('pt-BR')
+          : 'Demo';
+
+        games.push({
+          opponent: oppInfo?.username || 'Oponente',
+          result: res || '—',
+          date: dateStr,
+          timeClass: g.time_class || mode,
+          blunders: gameBlunders,
+          reason: mainReason,
+          puzzleIdx: gamePuzzleIdx,
+          url: g.url || ''
+        });
+      }
+
+      const criticalPhase = Object.entries(phaseErrors).sort((a, b) => b[1] - a[1])[0]?.[0] || 'Meio-jogo';
+      const topReasons = Object.entries(reasonCounts)
+        .sort((a, b) => b[1] - a[1])
+        .slice(0, 5)
+        .map(([label, count]) => ({ label, count }));
+
+      return {
+        rating: detectedRating,
+        games,
+        puzzles,
+        summary: {
+          totalGames: games.length,
+          wins,
+          losses,
+          draws,
+          totalBlunders,
+          phaseErrors,
+          criticalPhase,
+          topReasons
+        }
+      };
+    }
+
+    function renderDashboard() {
+      const s = appState.summary || {
+        totalGames: 0, wins: 0, losses: 0, draws: 0,
+        totalBlunders: 0, phaseErrors: { Abertura: 0, 'Meio-jogo': 0, Final: 0 },
+        criticalPhase: 'Meio-jogo', topReasons: []
+      };
+
+      document.getElementById('headerUsername').textContent = appState.username || 'Sem conta';
+      document.getElementById('headerRating').textContent = appState.rating ? `${appState.rating} ELO` : '';
+
+      document.getElementById('kpiAccount').textContent = appState.username || '—';
+      document.getElementById('kpiMode').textContent = `${modeLabel(appState.mode)}${appState.rating ? ` • ${appState.rating}` : ''}`;
+      document.getElementById('kpiGames').textContent = String(s.totalGames);
+      document.getElementById('kpiRecord').textContent = `${s.wins}V / ${s.losses}D / ${s.draws}E`;
+      document.getElementById('kpiBlunders').textContent = String(s.totalBlunders);
+      document.getElementById('kpiCriticalPhase').textContent = `Fase crítica: ${s.criticalPhase}`;
+      document.getElementById('kpiPuzzles').textContent = String(appState.puzzles.length);
+      document.getElementById('navPuzzleBadge').textContent = String(appState.puzzles.length);
+
+      const maxPhase = Math.max(1, ...Object.values(s.phaseErrors || {}));
+      document.getElementById('phaseBars').innerHTML = ['Abertura', 'Meio-jogo', 'Final'].map(phase => {
+        const val = s.phaseErrors?.[phase] || 0;
+        const pct = Math.round((val / maxPhase) * 100);
+        return `
+          <div class="space-y-1">
+            <div class="flex justify-between text-xs">
+              <span class="text-zinc-300 font-medium">${phase}</span>
+              <span class="font-mono text-zinc-400">${val} erro(s)</span>
+            </div>
+            <div class="w-full h-2 bg-zinc-900 rounded-full overflow-hidden">
+            <div class="h-full bg-emerald-500" style="width:${pct}%"></div>
+          </div>
+        </div>`;
+      }).join('');
+      document.getElementById('topReasons').innerHTML = (s.topReasons || []).length
+        ? (s.topReasons || []).map(r => `
+            <div class="flex items-center justify-between p-2.5 rounded-xl bg-black border border-subtle">
+              <span class="text-zinc-200">${r.label}</span>
+              <span class="font-mono text-amber-400">${r.count}x</span>
+            </div>`).join('')
+        : '<p class="text-zinc-500">Nenhum padrão crítico registrado.</p>';
+
+      document.getElementById('gamesList').innerHTML = (appState.games || []).length
+        ? appState.games.map(g => `
+            <div class="flex items-center justify-between gap-3 p-3 rounded-xl bg-black border border-subtle">
+              <div class="min-w-0">
+                <p class="text-sm font-semibold text-white truncate">vs ${g.opponent} <span class="text-xs text-zinc-500 font-normal">• ${g.date}</span></p>
+                <p class="text-xs text-zinc-400 truncate">${g.reason}</p>
+              </div>
+              <div class="flex items-center gap-2 shrink-0">
+                <span class="text-xs font-mono text-amber-400">${g.blunders} erro(s)</span>
+                ${g.puzzleIdx >= 0 ? `<button onclick="openPuzzle(${g.puzzleIdx})" class="px-2.5 py-1 rounded-lg bg-emerald-500/20 text-emerald-300 text-xs font-semibold hover:bg-emerald-500/30 cursor-pointer">Puzzle</button>` : ''}
+                ${g.url ? `<a href="${g.url}" target="_blank" rel="noopener" class="text-xs text-zinc-400 hover:text-white px-2">↗</a>` : ''}
+              </div>
+            </div>`).join('')
+        : '<p class="text-xs text-zinc-500">Nenhuma partida encontrada para este filtro.</p>';
+    }
+
+    async function runAnalysis() {
+      const inputEl = document.getElementById('usernameInput');
+      const rawUser = (inputEl?.value || '').trim();
+      if (!rawUser) {
+        showConfigNotice('Digite um nick válido do Chess.com ou clique em "Carregar Exemplo".');
+        inputEl?.focus();
+        return;
+      }
+
+      const username = rawUser.toLowerCase();
+      const limit = parseInt(document.getElementById('gameCountSelect')?.value || '10', 10);
+      const mode = document.getElementById('timeControlSelect')?.value || 'all';
+      const studyHours = Math.max(0.5, Math.min(12, parseFloat(document.getElementById('studyHoursInput')?.value || '4') || 4));
+
+      appState.username = username;
+      appState.mode = mode;
+      appState.studyHours = studyHours;
+      appState.currentPuzzleIndex = 0;
+      appState.streak = 0;
+
+      try {
+        let rawGames = await fetchChessComGames(username, limit, mode);
+        if (!rawGames.length) {
+          rawGames = getDemoGames(username);
+          showConfigNotice('Nenhuma partida encontrada nesse filtro (ou API bloqueada). Exibindo análise de demonstração.');
+        } else {
+          setLoading(true, 95, 'Reproduzindo PGNs e extraindo puzzles...');
+        }
+
+        const result = analyzeGamesList(rawGames, username, mode);
+        appState.rating = result.rating;
+        appState.games = result.games;
+        appState.puzzles = result.puzzles;
+        appState.summary = result.summary;
+        appState.routine = generateRoutine(result.summary, studyHours);
+        renderDashboard();
+        renderRoutine();
+        renderPuzzle();
+        setLoading(false, 100, 'Concluído');
+        switchTab('dashboard');
+      } catch (err) {
+        setLoading(false);
+        const demoGames = getDemoGames(username);
+        const result = analyzeGamesList(demoGames, username, mode);
+        appState.rating = result.rating;
+        appState.games = result.games;
+        appState.puzzles = result.puzzles;
+        appState.summary = result.summary;
+        appState.routine = generateRoutine(result.summary);
+        renderDashboard();
+        renderRoutine();
+        renderPuzzle();
+        showConfigNotice(`${err?.message || 'Erro ao consultar API.'} Carregamos partidas de exemplo para você testar.`);
+        switchTab('dashboard');
+      }
+    }
+
+    function loadDemoAccount() {
+      const inputEl = document.getElementById('usernameInput');
+      if (inputEl && !inputEl.value.trim()) inputEl.value = 'Eduardo_91';
+      const username = (inputEl?.value || 'Eduardo_91').trim().toLowerCase();
+      const mode = document.getElementById('timeControlSelect')?.value || 'all';
+      const studyHours = Math.max(0.5, Math.min(12, parseFloat(document.getElementById('studyHoursInput')?.value || '4') || 4));
+
+      appState.username = username;
+      appState.mode = mode;
+      appState.studyHours = studyHours;
+      appState.currentPuzzleIndex = 0;
+      appState.streak = 0;
+
+      const demoGames = getDemoGames(username);
+      const result = analyzeGamesList(demoGames, username, mode);
+      appState.rating = result.rating || 1420;
+      appState.games = result.games;
+      appState.puzzles = result.puzzles;
+      appState.summary = result.summary;
+      appState.routine = generateRoutine(result.summary, studyHours);
+      renderDashboard();
+      renderRoutine();
+      renderPuzzle();
+      switchTab('dashboard');
+    }
+
+    window.runAnalysis = runAnalysis;
+    window.loadDemoAccount = loadDemoAccount;
+    window.switchTab = switchTab;
+    window.openPuzzle = openPuzzle;
+    window.prevPuzzle = prevPuzzle;
+    window.nextPuzzle = nextPuzzle;
+    window.showPuzzleHint = showPuzzleHint;
+    window.revealPuzzleSolution = revealPuzzleSolution;
+    window.toggleRoutineDay = toggleRoutineDay;
+    window.resetRoutineProgress = resetRoutineProgress;
+    window.renderPuzzle = renderPuzzle;
+    window.onToggleShowCorrectMove = onToggleShowCorrectMove;
+
+    // =========================================================================
+    // PUZZLES INTERATIVOS
+    // =========================================================================
+    function parseFenBoard(fen) {
+      return fen.split(' ')[0].split('/').map(row => {
+        const arr = [];
+        for (const ch of row) {
+          if (/[1-8]/.test(ch)) {
+            for (let i = 0; i < parseInt(ch, 10); i++) arr.push(null);
+          } else arr.push(ch);
+        }
+        return arr;
+      });
+    }
+
+    function coordToSquare(r, c) {
+      return 'abcdefgh'[c] + (8 - r);
+    }
+
+    function syncPuzzleBoardFromChess() {
+      if (!appState.puzzleChess) return;
+      appState.boardState = appState.puzzleChess.board().map(row =>
+        row.map(piece => {
+          if (!piece) return null;
+          return piece.color === 'w' ? piece.type.toUpperCase() : piece.type.toLowerCase();
+        })
+      );
+    }
+
+    function renderPuzzle() {
+      const total = appState.puzzles.length;
+      const idxBadge = document.getElementById('puzzleIndexBadge');
+      const link = document.getElementById('puzzleGameLink');
+      const originBadge = document.getElementById('puzzleOriginBadge');
+
+      if (!total) {
+        idxBadge.textContent = 'Puzzle 0 / 0';
+        document.getElementById('puzzleTitle').textContent = 'Nenhum puzzle carregado';
+        if (originBadge) {
+          originBadge.textContent = 'Sem partida';
+          originBadge.className = 'text-[11px] font-mono px-2 py-0.5 rounded bg-zinc-800 text-zinc-400';
+        }
+        document.getElementById('chessboard').innerHTML = '';
+        link.classList.add('hidden');
+        return;
+      }
+
+      const pz = appState.puzzles[appState.currentPuzzleIndex];
+      idxBadge.textContent = `Puzzle ${appState.currentPuzzleIndex + 1} / ${total}`;
+      document.getElementById('puzzleThemeBadge').textContent = pz.phase || 'Tática';
+      document.getElementById('puzzleTitle').textContent = pz.title || 'Puzzle da partida';
+      document.getElementById('puzzleMeta').textContent = `vs ${pz.opponent || 'Oponente'} • ${pz.date || '—'} • Lance ${pz.moveIndexInGame || '—'}`;
+      appState.puzzleChess = new Chess(pz.fen);
+      appState.flipBoard = pz.turn === 'b';
+      appState.legalTargets = [];
+      appState.selectedSquare = null;
+      appState.hintSquare = null;
+      appState.wrongSquare = null;
+      appState.lastMove = null;
+      appState.puzzleLocked = false;
+      appState.correctHighlightMove = null;
+      syncPuzzleBoardFromChess();
+
+      const toggleEl = document.getElementById('showCorrectMoveToggle');
+      if (toggleEl) toggleEl.checked = Boolean(appState.showCorrectMoveOnError);
+      setPuzzleFeedback(null);
+      document.getElementById('puzzleBlunderMove').textContent = pz.blunderSan;
+      document.getElementById('puzzleEvalDrop').textContent = `Δ ${pz.evalDropText}`;
+      if (originBadge) {
+        if (pz.verifiedFromGame && appState.puzzleChess.moves().length > 0) {
+          originBadge.textContent = '✓ Extraído do PGN real';
+          originBadge.className = 'text-[11px] font-mono px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-500/30';
+        } else {
+          originBadge.textContent = 'Posição base';
+          originBadge.className = 'text-[11px] font-mono px-2 py-0.5 rounded bg-zinc-800 text-zinc-400';
+        }
+      }
+      document.getElementById('puzzleTurnLabel').textContent = `Vez de jogar: ${pz.turn === 'w' ? 'Brancas' : 'Pretas'}`;
+      document.getElementById('puzzleContext').textContent = 'Clique em uma peça sua para ver os lances legais e encontrar a correção do erro.';
+
+      if (pz.url) {
+        link.href = pz.url;
+        link.classList.remove('hidden');
+      } else {
+        link.classList.add('hidden');
+      }
+
+      renderBoard();
+    }
+
+    function renderBoard() {
+      const boardEl = document.getElementById('chessboard');
+      if (!boardEl || !appState.boardState.length) return;
+      boardEl.innerHTML = '';
+
+      const rows = appState.flipBoard ? [7, 6, 5, 4, 3, 2, 1, 0] : [0, 1, 2, 3, 4, 5, 6, 7];
+      const cols = appState.flipBoard ? [7, 6, 5, 4, 3, 2, 1, 0] : [0, 1, 2, 3, 4, 5, 6, 7];
+
+      for (const r of rows) {
+        for (const c of cols) {
+          const sq = coordToSquare(r, c);
+          const isLight = (r + c) % 2 === 0;
+          const piece = appState.boardState[r][c];
+          const cell = document.createElement('div');
+          cell.className = `relative flex items-center justify-center cursor-pointer ${isLight ? 'sq-light' : 'sq-dark'}`;
+          if (appState.lastMove && (appState.lastMove.from === sq || appState.lastMove.to === sq)) cell.classList.add('sq-last');
+          if (appState.selectedSquare === sq) cell.classList.add('sq-selected');
+          if (appState.hintSquare === sq) cell.classList.add('sq-hint');
+          if (appState.wrongSquare === sq) cell.classList.add('sq-wrong');
+          if (appState.correctHighlightMove && (appState.correctHighlightMove.from === sq || appState.correctHighlightMove.to === sq)) cell.classList.add('sq-correct');
+
+          cell.onclick = () => onSquareClick(sq);
+
+          if (appState.legalTargets.includes(sq)) {
+            const dot = document.createElement('span');
+            dot.className = piece
+              ? 'absolute inset-1 rounded-full ring-4 ring-emerald-400/80 pointer-events-none'
+              : 'w-3.5 h-3.5 rounded-full bg-emerald-400/85 pointer-events-none';
+            cell.appendChild(dot);
+          }
+
+          if (piece) {
+            const span = document.createElement('span');
+            span.className = `chess-piece ${piece === piece.toUpperCase() ? 'piece-white' : 'piece-black'}`;
+            span.textContent = UNICODE_PIECES[piece] || '';
+            cell.appendChild(span);
+          }
+          boardEl.appendChild(cell);
+        }
+      }
+    }
+
+    function isMoveAcceptable(pz, chessInstance, moveObj) {
+      if (moveObj.from === pz.correctFrom && moveObj.to === pz.correctTo) return true;
+      if (typeof pz.bestScore === 'number') {
+        const playerScore = evaluatePositionWithReplies(chessInstance, pz.turn);
+        // Exige que a posição após recapturas não seja pior que o melhor lance alternativo
+        return playerScore >= pz.bestScore - 35;
+      }
+      return false;
+    }
+
+    function setPuzzleFeedback(type, text, tag = '') {
+      const banner = document.getElementById('puzzleFeedbackBanner');
+      const textEl = document.getElementById('puzzleFeedbackText');
+      const tagEl = document.getElementById('puzzleFeedbackTag');
+      if (!banner || !textEl || !tagEl) return;
+
+      if (!type) {
+        banner.classList.add('hidden');
+        return;
+      }
+
+      banner.classList.remove('hidden');
+      if (type === 'correct') {
+        banner.className = 'rounded-xl border px-3.5 py-2.5 text-xs font-medium flex items-center justify-between gap-2 bg-emerald-500/15 border-emerald-500/40 text-emerald-300';
+      } else {
+        banner.className = 'rounded-xl border px-3.5 py-2.5 text-xs font-medium flex items-center justify-between gap-2 bg-rose-500/15 border-rose-500/40 text-rose-300';
+      }
+      textEl.textContent = text;
+      tagEl.textContent = tag;
+    }
+
+    function onToggleShowCorrectMove(checked) {
+      appState.showCorrectMoveOnError = Boolean(checked);
+      const pz = appState.puzzles[appState.currentPuzzleIndex];
+      if (!pz) return;
+
+      if (appState.showCorrectMoveOnError && appState.wrongSquare) {
+        appState.correctHighlightMove = { from: pz.correctFrom, to: pz.correctTo };
+        setPuzzleFeedback('wrong', `Lance incorreto — melhor lance: ${pz.correctSan}`, 'INCORRETO');
+        renderBoard();
+      } else if (!appState.showCorrectMoveOnError && appState.wrongSquare && !appState.puzzleLocked) {
+        appState.correctHighlightMove = null;
+        setPuzzleFeedback('wrong', 'Lance incorreto — tente novamente', 'INCORRETO');
+        renderBoard();
+      }
+    }
+
+    function onSquareClick(sq) {
+      const pz = appState.puzzles[appState.currentPuzzleIndex];
+      const chess = appState.puzzleChess;
+      if (!pz || !chess || appState.puzzleLocked) return;
+
+      appState.wrongSquare = null;
+      appState.correctHighlightMove = null;
+      setPuzzleFeedback(null);
+
+      // Se clicou em uma casa de destino válida da peça selecionada
+      if (appState.selectedSquare && appState.legalTargets.includes(sq)) {
+        const from = appState.selectedSquare;
+        const applied = chess.move({ from, to: sq, promotion: 'q' });
+        appState.selectedSquare = null;
+        appState.legalTargets = [];
+
+        if (!applied) {
+          renderBoard();
+          return;
+        }
+
+        appState.lastMove = { from: applied.from, to: applied.to };
+        syncPuzzleBoardFromChess();
+
+        if (isMoveAcceptable(pz, chess, applied)) {
+          appState.puzzleLocked = true;
+          appState.streak++;
+          appState.hintSquare = applied.to;
+          appState.correctHighlightMove = { from: applied.from, to: applied.to };
+          document.getElementById('puzzleStreakLabel').textContent = `Sequência: ${appState.streak}`;
+          setPuzzleFeedback('correct', `Lance correto (${applied.san})!`, 'CORRETO');
+          document.getElementById('puzzleContext').innerHTML = `<span class="text-emerald-400 font-bold">Correto (${applied.san})!</span> ${pz.explanation}`;
+        } else {
+          // Desfaz o lance para o usuário tentar novamente mantendo o aviso do erro
+          chess.undo();
+          syncPuzzleBoardFromChess();
+          appState.streak = 0;
+          appState.wrongSquare = sq;
+          document.getElementById('puzzleStreakLabel').textContent = `Sequência: 0`;
+          if (appState.showCorrectMoveOnError) {
+            appState.correctHighlightMove = { from: pz.correctFrom, to: pz.correctTo };
+            setPuzzleFeedback('wrong', `Lance incorreto (${applied.san}) — lance correto: ${pz.correctSan}`, 'INCORRETO');
+            document.getElementById('puzzleContext').innerHTML = `<span class="text-rose-400 font-bold">${applied.san} está incorreto.</span> Lance correto: <strong class="text-emerald-400">${pz.correctSan}</strong>. ${pz.explanation}`;
+          } else {
+            setPuzzleFeedback('wrong', `Lance incorreto (${applied.san}) — tente novamente`, 'INCORRETO');
+            document.getElementById('puzzleContext').innerHTML = `<span class="text-rose-400 font-bold">${applied.san} não resolve o erro.</span> Tente outro lance ou use Dica.`;
+          }
+        }
+        renderBoard();
+        return;
+      }
+
+      // Seleciona apenas peças do turno correto do puzzle
+      const pieceObj = chess.get(sq);
+      if (pieceObj && pieceObj.color === chess.turn()) {
+        if (appState.selectedSquare === sq) {
+          appState.selectedSquare = null;
+          appState.legalTargets = [];
+        } else {
+          appState.selectedSquare = sq;
+          appState.legalTargets = chess.moves({ square: sq, verbose: true }).map(m => m.to);
+        }
+      } else {
+        appState.selectedSquare = null;
+        appState.legalTargets = [];
+      }
+      renderBoard();
+    }
+
+    function openPuzzle(idx) {
+      appState.currentPuzzleIndex = idx;
+      switchTab('puzzles');
+    }
+
+    function prevPuzzle() {
+      if (!appState.puzzles.length) return;
+      appState.currentPuzzleIndex = (appState.currentPuzzleIndex - 1 + appState.puzzles.length) % appState.puzzles.length;
+      renderPuzzle();
+    }
+
+    function nextPuzzle() {
+      if (!appState.puzzles.length) return;
+      appState.currentPuzzleIndex = (appState.currentPuzzleIndex + 1) % appState.puzzles.length;
+      renderPuzzle();
+    }
+
+    function showPuzzleHint() {
+      const pz = appState.puzzles[appState.currentPuzzleIndex];
+      if (!pz) return;
+      appState.hintSquare = pz.correctFrom;
+      appState.selectedSquare = pz.correctFrom;
+      appState.legalTargets = appState.puzzleChess
+        ? appState.puzzleChess.moves({ square: pz.correctFrom, verbose: true }).map(m => m.to)
+        : [];
+      renderBoard();
+    }
+
+    function revealPuzzleSolution() {
+      const pz = appState.puzzles[appState.currentPuzzleIndex];
+      const chess = appState.puzzleChess;
+      if (!pz || !chess) return;
+      chess.reset();
+      chess.load(pz.fen);
+      const applied = chess.move({ from: pz.correctFrom, to: pz.correctTo, promotion: 'q' });
+      if (applied) {
+        appState.lastMove = { from: applied.from, to: applied.to };
+        syncPuzzleBoardFromChess();
+      }
+      appState.puzzleLocked = true;
+      appState.selectedSquare = null;
+      appState.legalTargets = [];
+      appState.hintSquare = pz.correctTo;
+      document.getElementById('puzzleContext').innerHTML = `<span class="text-emerald-400 font-bold">Solução: ${pz.correctSan}.</span> ${pz.explanation}`;
+      renderBoard();
+    }
+
+    // =========================================================================
+    // ROTINA DE ESTUDOS (PERSISTIDA EM LOCALSTORAGE)
+    // =========================================================================
+    function formatDuration(minutes) {
+      const mins = Math.max(5, Math.round(minutes));
+      if (mins < 60) return `${mins}min`;
+      const h = Math.floor(mins / 60);
+      const m = mins % 60;
+      return m ? `${h}h${String(m).padStart(2, '0')}` : `${h}h`;
+    }
+
+    function generateRoutine(summary, hours = appState.studyHours || 4) {
+      const phase = summary?.criticalPhase || 'Meio-jogo';
+      const totalMin = Math.max(30, Math.round(hours * 60));
+
+      const block = (ratio) => formatDuration(totalMin * ratio);
+
+      const dayTemplates = [
+        {
+          day: 'Dia 1',
+          title: `Diagnóstico & Foco em ${phase}`,
+          blocks: [
+            { label: 'Puzzles (tática & partidas)', ratio: 0.25 },
+            { label: 'Cálculo profundo (variantes)', ratio: 0.25 },
+            { label: 'Análise de partidas (erros)', ratio: 0.30 },
+            { label: 'Finais (peões/torres)', ratio: 0.20 }
+          ]
+        },
+        {
+          day: 'Dia 2',
+          title: 'Cálculo & Combinações',
+          blocks: [
+            { label: 'Puzzles cronometrados', ratio: 0.25 },
+            { label: 'Cálculo sem mover (visualização)', ratio: 0.35 },
+            { label: 'Abertura (planos e estruturas)', ratio: 0.20 },
+            { label: 'Partidas pensadas + revisão', ratio: 0.20 }
+          ]
+        },
+        {
+          day: 'Dia 3',
+          title: 'Aberturas & Estruturas',
+          blocks: [
+            { label: 'Repertório e ideias centrais', ratio: 0.35 },
+            { label: 'Puzzles temáticos da abertura', ratio: 0.25 },
+            { label: 'Cálculo de rupturas centrais', ratio: 0.20 },
+            { label: 'Finais teóricos', ratio: 0.20 }
+          ]
+        },
+        {
+          day: 'Dia 4',
+          title: 'Finais & Técnica',
+          blocks: [
+            { label: 'Finais de peões e oposição', ratio: 0.35 },
+            { label: 'Finais de torres (Lucena/Philidor)', ratio: 0.25 },
+            { label: 'Puzzles de precisão', ratio: 0.20 },
+            { label: 'Análise de partidas anteriores', ratio: 0.20 }
+          ]
+        },
+        {
+          day: 'Dia 5',
+          title: 'Meio-jogo & Profilaxia',
+          blocks: [
+            { label: 'Puzzles de defesa e contra-jogo', ratio: 0.25 },
+            { label: 'Cálculo de trocas e estruturas', ratio: 0.30 },
+            { label: 'Clássicos comentados', ratio: 0.25 },
+            { label: 'Partidas pensadas', ratio: 0.20 }
+          ]
+        },
+        {
+          day: 'Dia 6',
+          title: 'Prática Competitiva & Revisão',
+          blocks: [
+            { label: 'Aquecimento com puzzles', ratio: 0.20 },
+            { label: 'Partidas rápidas/clássicas (15+10)', ratio: 0.45 },
+            { label: 'Pós-mortem imediato', ratio: 0.25 },
+            { label: 'Cálculo leve', ratio: 0.10 }
+          ]
+        },
+        {
+          day: 'Dia 7',
+          title: 'Consolidação Semanal',
+          blocks: [
+            { label: 'Revisão de puzzles errados', ratio: 0.30 },
+            { label: 'Cálculo de posições críticas', ratio: 0.25 },
+            { label: 'Abertura & finais (recapitulação)', ratio: 0.25 },
+            { label: 'Descanso ativo / blitz leve', ratio: 0.20 }
+          ]
+        }
+      ];
+
+      return dayTemplates.map(d => ({
+        day: d.day,
+        title: d.title,
+        totalLabel: formatDuration(totalMin),
+        desc: d.blocks.map(b => `${block(b.ratio)} ${b.label}`).join(' • ')
+      }));
+    }
+
+    function renderRoutine() {
+      const el = document.getElementById('routineList');
+      if (!el) return;
+      const hours = appState.studyHours || 4;
+      const subtitle = document.getElementById('routineSubtitle');
+      if (subtitle) {
+        subtitle.textContent = `Carga diária: ${hours}h (${formatDuration(hours * 60)}/dia) dividida entre puzzles, cálculo, abertura, finais e análise. Progresso salvo.`;
+      }
+      const saved = JSON.parse(localStorage.getItem('chesslens_routine') || '{}');
+      el.innerHTML = appState.routine.map((r, i) => `
+        <label class="flex items-start gap-3 p-3.5 rounded-xl bg-black border border-subtle cursor-pointer hover:border-emerald-500/40 transition">
+          <input type="checkbox" class="mt-1 accent-emerald-500" ${saved[i] ? 'checked' : ''} onchange="toggleRoutineDay(${i}, this.checked)" />
+          <div class="space-y-1">
+            <div class="flex items-center gap-2 flex-wrap">
+              <p class="text-sm font-bold text-white">${r.day}: ${r.title}</p>
+              <span class="text-[11px] font-mono px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">${r.totalLabel || formatDuration(hours * 60)}</span>
+            </div>
+            <p class="text-xs text-zinc-400 leading-relaxed">${r.desc}</p>
+          </div>
+        </label>`).join('');
+    }
+
+    function toggleRoutineDay(idx, checked) {
+      const saved = JSON.parse(localStorage.getItem('chesslens_routine') || '{}');
+      saved[idx] = checked;
+      localStorage.setItem('chesslens_routine', JSON.stringify(saved));
+    }
+
+    function resetRoutineProgress() {
+      localStorage.removeItem('chesslens_routine');
+      renderRoutine();
+    }
+
+    // =========================================================================
+    // NAVEGAÇÃO E UTILITÁRIOS
+    // =========================================================================
+    function switchTab(tab) {
+      ['config', 'dashboard', 'routine', 'puzzles'].forEach(t => {
+        document.getElementById(`tab-${t}`).classList.toggle('hidden', t !== tab);
+        const nav = document.getElementById(`nav-${t}`);
+        nav.className = t === tab
+          ? 'px-3 py-1.5 rounded-lg text-xs font-semibold bg-emerald-500/20 text-emerald-400 border border-emerald-500/30 flex items-center gap-1.5'
+          : 'px-3 py-1.5 rounded-lg text-xs font-semibold text-zinc-300 hover:bg-zinc-900 flex items-center gap-1.5';
+      });
+      if (tab === 'puzzles') renderPuzzle();
+    }
+
+    function setLoading(show, pct = 0, text = '') {
+      const box = document.getElementById('loadingBox');
+      if (!box) return;
+      box.classList.toggle('hidden', !show);
+      if (show) {
+        const bar = document.getElementById('loadingBar');
+        const percentEl = document.getElementById('loadingPercent');
+        const statusEl = document.getElementById('loadingStatus');
+        if (bar) bar.style.width = `${pct}%`;
+        if (percentEl) percentEl.textContent = `${pct}%`;
+        if (statusEl) statusEl.textContent = text;
+      }
+    }
+
+    function showConfigNotice(msg) {
+      const el = document.getElementById('configNotice');
+      if (!el) return;
+      el.classList.toggle('hidden', !msg);
+      el.textContent = msg;
+    }
+
+    document.addEventListener('DOMContentLoaded', () => {
+      document.getElementById('btnAnalyze').addEventListener('click', runAnalysis);
+      document.getElementById('btnDemo').addEventListener('click', loadDemoAccount);
+      document.getElementById('usernameInput').addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') runAnalysis();
+      });
+    });
+  </script>
+</body>
+</html>
